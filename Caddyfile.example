@@ -1,0 +1,13 @@
+# change domain, path, & hash password. app dont need to know domain & path
+softcodeddomainsaya.com {
+	redir /soft/coded/path /soft/coded/path/
+
+	handle_path /soft/coded/path/* {
+		# Caddy sebelum v2.8: tulis "basicauth"
+		basic_auth {
+			# result from: `caddy hash-password`
+			username GANTI_DENGAN_HASH
+		}
+		reverse_proxy 127.0.0.1:3022
+	}
+}

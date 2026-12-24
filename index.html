@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>SSH Monitor</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9f9f9, #0b0b0b);
+  --surface: light-dark(#ffffff, #191919);
+  --ink: light-dark(#191919, #efefef);
+  --ink2: light-dark(#666666, #9c9c9c);
+  --line: light-dark(#e7e7e7, #303030);
+  --ok: light-dark(#257de0, #338ced);
+  --fail: light-dark(#f47230, #e76624);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+small, .muted { color: var(--ink2); }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 16px; }
+.tiles b { display: block; font-size: 28px; line-height: 1.2; font-weight: 600; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.key.ok { background: var(--ok); } .key.fail { background: var(--fail); }
+.split { display: flex; gap: 2px; height: 8px; margin-top: 16px; }
+.split i { border-radius: 4px; min-width: 4px; }
+button, select, input { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; }
+button { cursor: pointer; }
+button[aria-pressed=true] { background: var(--ink); color: var(--surface); }
+:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.plot { position: relative; margin-bottom: 8px; }
+svg { display: block; width: 100%; }
+svg text { fill: var(--ink2); font-size: 12px; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 6px 10px; border-radius: 6px; font-size: 13px; white-space: pre; z-index: 1; }
+.bar { display: grid; grid-template-columns: minmax(90px, 32%) 1fr; gap: 10px; align-items: center; padding: 3px 0; }
+.bar > span:first-child, td.user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar > span:last-child { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.bar i { height: 14px; background: var(--fail); border-radius: 0 4px 4px 0; min-width: 2px; }
+.scroll { overflow-x: auto; margin-top: 8px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 500; color: var(--ink2); font-size: 13px; }
+td.user { max-width: 220px; }
+.compact td, .compact th { padding-right: 8px; font-size: 13px; }
+#error { border-color: #dc3c3d; white-space: pre-wrap; }
+#more { margin-top: 12px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>SSH Monitor</h1><small id="updated">Memuat…</small></div>
+    <div class="controls" id="ranges">
+      <button data-days="1">24 jam</button><button data-days="7">7 hari</button><button data-days="30">30 hari</button><button data-days="90">90 hari</button>
+    </div>
+  </header>
+
+  <section id="error" role="alert" hidden></section>
+
+  <section>
+    <div class="tiles">
+      <div>Total attempt<b id="total">–</b></div>
+      <div><span class="key fail"></span>Gagal<b id="fail">–</b></div>
+      <div><span class="key ok"></span>Sukses<b id="ok">–</b></div>
+      <div>IP berbeda<b id="ips">–</b></div>
+    </div>
+    <div class="split" id="split" aria-hidden="true"></div>
+  </section>
+
+  <section id="charts">
+    <h2 id="charttitle">Attempt per jam</h2>
+    <div><span class="key fail"></span>Gagal</div>
+    <div class="plot" id="plotfail"></div>
+    <div><span class="key ok"></span>Sukses</div>
+    <div class="plot" id="plotok"></div>
+    <small>Skala kedua grafik berbeda supaya login sukses tetap terlihat.</small>
+  </section>
+
+  <div class="two">
+    <section><h2>Username paling sering dicoba</h2><div id="users"></div></section>
+    <section>
+      <h2>Username yang sukses login</h2>
+      <div class="scroll"><table class="compact"><thead><tr><th>Username</th><th>Login</th><th>IP berbeda</th><th>Terakhir</th><th>IP terakhir</th></tr></thead><tbody id="okusers"></tbody></table></div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Data attempt</h2>
+    <div class="controls">
+      <select id="status" aria-label="Status"><option value="">Semua status</option><option value="1">Sukses</option><option value="0">Gagal</option></select>
+      <input id="search" type="search" placeholder="Cari username atau IP" aria-label="Cari username atau IP">
+    </div>
+    <div class="scroll"><table><thead><tr><th>Waktu</th><th>Status</th><th>Username</th><th>IP</th><th>Port asal</th><th>Metode</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <button id="more" hidden>Muat lebih banyak</button>
+  </section>
+</main>
+<div id="tip" hidden></div>
+
+<script>
+// Username berasal dari penyerang: selalu tampilkan lewat textContent, jangan pernah innerHTML.
+const $ = (id) => document.getElementById(id);
+const num = (n) => n.toLocaleString('id-ID');
+const time = (t) => new Date(t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'medium' });
+const NONAME = '(tanpa username)';
+const HOUR = 3600000;
+let days = 7, stats = null, offset = 0;
+
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+function svg(tag, attrs, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+const status = (ok) => el('td', {}, el('span', { className: 'key ' + (ok ? 'ok' : 'fail') }), ok ? 'Sukses' : 'Gagal');
+const user = (u) => el('td', { className: 'user' + (u ? '' : ' muted'), title: u || '', textContent: u || NONAME });
+const td = (v) => el('td', { textContent: v ?? '–' });
+const empty = (cols) => el('tr', {}, el('td', { colSpan: cols, className: 'muted', textContent: 'Belum ada data' }));
+
+const daily = () => days > 7;
+function since() {
+  if (!daily()) return Math.floor(Date.now() / HOUR) * HOUR - (days * 24 - 1) * HOUR;
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - days + 1);
+  return d.getTime();
+}
+
+async function get(url) {
+  const r = await fetch(url); // relatif, jadi halaman bisa dipasang di path mana pun
+  if (!r.ok) throw new Error('Server menjawab ' + r.status);
+  return r.json();
+}
+
+// ---------- grafik per jam / per hari ----------
+function buckets() {
+  const list = [], index = new Map();
+  for (const d = new Date(since()); d <= Date.now(); daily() ? d.setDate(d.getDate() + 1) : d.setTime(d.getTime() + HOUR)) {
+    index.set(d.getTime(), list.length);
+    list.push({ t: d.getTime(), ok: 0, fail: 0 });
+  }
+  for (const h of stats.hours) {
+    const b = list[index.get(daily() ? new Date(h.t).setHours(0, 0, 0, 0) : h.t)];
+    if (b) { b.ok += h.ok; b.fail += h.fail; }
+  }
+  return list;
+}
+
+function niceMax(n) {
+  if (n <= 4) return 4;
+  const p = 10 ** Math.floor(Math.log10(n));
+  return [1, 2, 4, 5, 10].find((k) => k * p >= n) * p;
+}
+
+function columns(box, data, key, height, showDates) {
+  const W = box.clientWidth, L = 48, top = 8, w = (W - L) / data.length, H = top + height;
+  const max = niceMax(Math.max(...data.map((d) => d[key])));
+  const s = svg('svg', { height: H + (showDates ? 22 : 4), role: 'img', 'aria-label': key === 'ok' ? 'Grafik login sukses' : 'Grafik login gagal' });
+  for (const v of [0, max / 2, max]) {
+    const y = Math.round(H - (v / max) * height) + 0.5;
+    s.append(svg('line', { x1: L, x2: W, y1: y, y2: y, stroke: 'var(--line)' }), svg('text', { x: L - 8, y: y + 4, 'text-anchor': 'end' }, num(v)));
+  }
+  const bw = Math.min(24, w > 4 ? w - 2 : w * 0.8);
+  data.forEach((d, i) => {
+    if (!d[key]) return;
+    const h = Math.max(1, (d[key] / max) * height), r = Math.min(4, bw / 2, h), x = L + i * w + (w - bw) / 2;
+    s.append(svg('path', { fill: `var(--${key})`, d: `M${x},${H}v${r - h}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}v${h - r}z` }));
+  });
+  if (showDates) {
+    const step = Math.ceil(data.length / Math.max(2, Math.floor((W - L) / 90)));
+    for (let i = 0; i < data.length; i += step) {
+      const x = L + (i + 0.5) * w;
+      if (x > W - 24) break;
+      const f = days === 1 ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' };
+      s.append(svg('text', { x: Math.max(x, L + 18), y: H + 18, 'text-anchor': 'middle' }, new Date(data[i].t).toLocaleString('id-ID', f)));
+    }
+  }
+  const hover = svg('rect', { y: top, width: w, height, fill: 'var(--ink)', opacity: 0.1, visibility: 'hidden', class: 'hover' });
+  s.append(hover);
+  s.onpointermove = (e) => {
+    const i = Math.floor((e.clientX - s.getBoundingClientRect().left - L) / w), d = data[i];
+    if (!d) return s.onpointerleave();
+    for (const r of document.querySelectorAll('.hover')) { r.setAttribute('x', L + i * w); r.setAttribute('visibility', 'visible'); }
+    const when = new Date(d.t).toLocaleString('id-ID', daily() ? { dateStyle: 'full' } : { dateStyle: 'medium', timeStyle: 'short' });
+    $('tip').textContent = `${when}\nGagal: ${num(d.fail)}\nSukses: ${num(d.ok)}`;
+    $('tip').hidden = false;
+    const tw = $('tip').offsetWidth;
+    $('tip').style.left = Math.max(4, e.clientX + 14 + tw > innerWidth ? e.clientX - tw - 14 : e.clientX + 14) + 'px';
+    $('tip').style.top = e.clientY + 14 + 'px';
+  };
+  s.onpointerleave = () => {
+    $('tip').hidden = true;
+    for (const r of document.querySelectorAll('.hover')) r.setAttribute('visibility', 'hidden');
+  };
+  box.replaceChildren(s);
+}
+
+function drawCharts() {
+  if (!stats) return;
+  const data = buckets();
+  $('charttitle').textContent = daily() ? 'Attempt per hari' : 'Attempt per jam';
+  $('tip').hidden = true;
+  columns($('plotfail'), data, 'fail', 130, false);
+  columns($('plotok'), data, 'ok', 60, true);
+}
+
+// ---------- isi halaman ----------
+async function loadStats() {
+  stats = await get('api/stats?since=' + since());
+  const { total, ok, ips } = stats.totals, fail = total - ok;
+  for (const [id, v] of Object.entries({ total, ok, ips, fail })) $(id).textContent = num(v);
+  $('split').replaceChildren(...[['fail', fail], ['ok', ok]].filter(([, v]) => v).map(([k, v]) => {
+    const i = el('i'); i.style.cssText = `flex:${v} 1 0;background:var(--${k})`; return i;
+  }));
+  drawCharts();
+
+  const most = stats.users[0]?.n;
+  $('users').replaceChildren(...stats.users.map((u) => {
+    const bar = el('i'); bar.style.width = (u.n / most) * 75 + '%';
+    return el('div', { className: 'bar', title: `${u.user || NONAME}: ${num(u.n - u.ok)} gagal, ${num(u.ok)} sukses` },
+      el('span', { textContent: u.user || NONAME, className: u.user ? '' : 'muted' }), el('span', {}, bar, num(u.n)));
+  }));
+  if (!stats.users.length) $('users').textContent = 'Belum ada data';
+
+  $('okusers').replaceChildren(...stats.okUsers.map((u) => el('tr', {}, user(u.user), td(num(u.n)), td(num(u.ips)), td(time(u.last)), td(u.ip))));
+  if (!stats.okUsers.length) $('okusers').append(empty(5));
+}
+
+let request = 0;
+async function loadRows(append = false) {
+  const id = ++request;
+  if (!append) offset = 0;
+  const q = new URLSearchParams({ since: since(), offset, ok: $('status').value, q: $('search').value.trim() });
+  const rows = await get('api/attempts?' + q);
+  if (id !== request) return; // sudah ada permintaan yang lebih baru
+  if (!append) $('rows').replaceChildren();
+  $('rows').append(...rows.map((r) => el('tr', {}, td(time(r.ts)), status(r.ok), user(r.user), td(r.ip), td(r.port), td(r.method))));
+  if (!$('rows').children.length) $('rows').append(empty(6));
+  offset += rows.length;
+  $('more').hidden = rows.length < 100;
+}
+
+function showError(msg) { $('error').hidden = !msg; $('error').textContent = msg || ''; }
+async function run(...jobs) {
+  try {
+    await Promise.all(jobs.map((j) => j()));
+    showError(stats?.journalError && 'Masalah membaca log SSH: ' + stats.journalError);
+    $('updated').textContent = 'Diperbarui ' + new Date().toLocaleTimeString('id-ID');
+  } catch (e) { showError('Gagal memuat data: ' + e.message); }
+}
+function setDays(d) {
+  days = d;
+  for (const b of $('ranges').children) b.setAttribute('aria-pressed', Number(b.dataset.days) === d);
+  run(loadStats, () => loadRows());
+}
+
+$('ranges').onclick = (e) => e.target.dataset.days && setDays(Number(e.target.dataset.days));
+$('status').onchange = () => run(() => loadRows());
+let typing; $('search').oninput = () => { clearTimeout(typing); typing = setTimeout(() => run(() => loadRows()), 250); };
+$('more').onclick = () => run(() => loadRows(true));
+addEventListener('resize', drawCharts);
+// Segarkan tiap 30 detik; tabel dibiarkan kalau pengguna sudah memuat halaman berikutnya.
+setInterval(() => { if (!document.hidden) run(loadStats, ...(offset <= 100 ? [() => loadRows()] : [])); }, 30000);
+setDays(7);
+</script>
+</body>
+</html>
